@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Prototipo Mostra - Passaporto Grafico</title>
+  <style>
+    :root{--bg:#f6f6f8;--accent:#2b6ef6}
+    body{font-family:Inter,system-ui,Arial,sans-serif;background:var(--bg);margin:0;padding:20px;display:flex;gap:20px;align-items:flex-start;}
+    .app{max-width:1100px;margin:0 auto;width:100%}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:18px;margin:0}
+    .controls{display:flex;gap:8px}
+    button{background:var(--accent);color:#fff;border:0;padding:8px 12px;border-radius:8px;cursor:pointer}
+    button.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+
+    .layout{display:flex;gap:20px}
+    .left{width:420px}
+    .right{flex:1}
+
+    /* Passaporto box */
+    .passport-wrap{position:relative;background:#fff;border-radius:10px;padding:12px;box-shadow:0 4px 18px rgba(0,0,0,0.08)}
+    #passport-base{display:block;max-width:100%;border-radius:6px}
+    #passport-canvas{position:absolute;left:12px;top:12px;pointer-events:none}
+
+    /* Scanner overlay */
+    #scanner-overlay{position:fixed;inset:0;background:rgba(0,0,0,0.6);display:none;align-items:center;justify-content:center;z-index:9999}
+    #scanner-box{background:#111;padding:12px;border-radius:8px}
+    #reader{width:300px;height:300px}
+    #scanner-close{margin-left:8px;background:#fff;color:#111}
+
+    /* Quiz area */
+    .card{background:#fff;padding:12px;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,0.06);margin-bottom:12px}
+    .question{font-weight:600;margin-bottom:10px}
+    .input-row{display:flex;gap:8px}
+    input[type=text]{flex:1;padding:10px;border-radius:8px;border:1px solid #ddd}
+
+    /* Animated stamp (temporary) */
+    .stamp-anim{position:absolute;transform-origin:center center;animation:pop 600ms cubic-bezier(.2,.9,.3,1);z-index:5000}
+    @keyframes pop{0%{transform:scale(.1);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:scale(1);opacity:1}}
+
+    footer.small{font-size:12px;color:#666;margin-top:8px}
+
+    /* Mobile tweaks */
+    @media (max-width:900px){body{padding:12px}.layout{flex-direction:column}.left{width:100%}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Prototipo - Gioco Mostra (Passaporto Grafico)</h1>
+      <div class="controls">
+        <button id="btn-scan">📷 Scansiona QR / Leggi NFC</button>
+        <button id="btn-passport" class="ghost">Vedi Passaporto</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <div class="left">
+        <div class="card" id="welcome-card">
+          <div id="welcome-content">
+            <p>Benvenuto! Inserisci il tuo <strong>nome o nickname</strong> per iniziare.</p>
+            <div class="input-row">
+              <input type="text" id="nickname" placeholder="Es. Giulia" />
+              <button id="btn-start">Inizia</button>
+            </div>
+            <p class="small">I tuoi progressi saranno salvati nel browser.</p>
+          </div>
+        </div>
+
+        <div class="card" id="quiz-card" style="display:none;">
+          <div class="question" id="question-text">Qui apparirà la domanda</div>
+          <div class="input-row">
+            <input type="text" id="answer-input" placeholder="Scrivi la risposta qui" />
+            <button id="btn-submit">Invia</button>
+          </div>
+          <div style="margin-top:10px;display:flex;gap:8px;">
+            <button id="btn-retry" style="display:none;" class="ghost">Riprova</button>
+            <button id="btn-proceed" style="display:none;">Prosegui</button>
+          </div>
+        </div>
+
+        <div class="card" id="after-card" style="display:none;">
+          <div id="after-text">Hai guadagnato il timbro!</div>
+          <div style="margin-top:12px;display:flex;gap:8px;">
+            <button id="btn-scan-next">Scansiona prossima tappa</button>
+            <button id="btn-view-passport" class="ghost">Vedi passaporto</button>
+          </div>
+        </div>
+
+        <div class="card" id="end-card" style="display:none;">
+          <div id="end-text">Passaporto completato!</div>
+          <div style="margin-top:12px;display:flex;gap:8px;">
+            <button id="btn-photo">Scatta foto ricordo</button>
+            <button id="btn-download" class="ghost">Scarica immagine</button>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="right">
+        <div class="passport-wrap">
+          <!-- Replace 'passport_base.png' with your passport image file. The canvas overlays the image -->
+          <img id="passport-base" src="passport_base.png" alt="Passaporto base" />
+          <canvas id="passport-canvas"></canvas>
+        </div>
+        <p class="small">Nota: posiziona i timbri con le coordinate nel blocco <code>stampPositions</code> nello script.</p>
+      </div>
+    </div>
+
+    <div class="footer small">
+      Prototipo - versione demo. File: index.html
+    </div>
+  </div>
+
+  <!-- Scanner overlay -->
+  <div id="scanner-overlay">
+    <div id="scanner-box">
+      <div id="reader"></div>
+      <div style="text-align:right;margin-top:8px;"><button id="scanner-close">Chiudi</button></div>
+    </div>
+  </div>
+
+  <!-- Include html5-qrcode for QR scanning -->
+  <script src="https://unpkg.com/html5-qrcode/minified/html5-qrcode.min.js"></script>
+  <script>
+    // -----------------------------
+    // CONFIG: replace/add your assets and positions here
+    // -----------------------------
+    // stampPositions map: tappaId -> {x,y,width,height}
+    // Coordinates are relative to the displayed image size (pixels)
+    const stampPositions = {
+      "t1": {x: 40, y: 60, width: 80, height: 80},
+      "t2": {x: 140, y: 60, width: 80, height: 80},
+      "t3": {x: 240, y: 60, width: 80, height: 80},
+      "t4": {x: 40, y: 160, width: 80, height: 80}
+    };
+
+    // map tappaId -> quiz object
+    const quizzes = {
+      "t1": {question: "Di che colore è il cielo?", answer: "blu", stamp: "stamps/stamp1.png"},
+      "t2": {question: "Quanti lati ha un triangolo?", answer: "3", stamp: "stamps/stamp2.png"},
+      "t3": {question: "Qual è la capitale d'Italia?", answer: "roma", stamp: "stamps/stamp3.png"},
+      "t4": {question: "2 + 2 = ?", answer: "4", stamp: "stamps/stamp4.png"}
+    };
+
+    // -----------------------------
+    // Stato locale salvato in localStorage
+    // -----------------------------
+    const STORAGE_KEY = 'mostraState_v1';
+    let state = {nickname: null, stamps: []};
+
+    function loadState(){
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(raw) state = JSON.parse(raw);
+    }
+    function saveState(){
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    }
+
+    // -----------------------------
+    // Passport canvas setup
+    // -----------------------------
+    const baseImg = document.getElementById('passport-base');
+    const canvas = document.getElementById('passport-canvas');
+    const ctx = canvas.getContext('2d');
+
+    function resizeCanvasToImage(){
+      const rect = baseImg.getBoundingClientRect();
+      canvas.width = Math.round(rect.width);
+      canvas.height = Math.round(rect.height);
+      canvas.style.left = baseImg.offsetLeft + 'px';
+      canvas.style.top = baseImg.offsetTop + 'px';
+      redrawStamps();
+    }
+
+    baseImg.addEventListener('load', ()=>{
+      // delay to ensure layout
+      setTimeout(resizeCanvasToImage,50);
+    });
+    window.addEventListener('resize', ()=>setTimeout(resizeCanvasToImage,100));
+
+    function clearCanvas(){ctx.clearRect(0,0,canvas.width,canvas.height)}
+
+    async function redrawStamps(){
+      clearCanvas();
+      // draw each saved stamp onto canvas relative to displayed size
+      for(const t of state.stamps){
+        await drawStampOnCanvas(t);
+      }
+    }
+
+    function drawStampOnCanvas(tappaId){
+      return new Promise((resolve)=>{
+        const pos = stampPositions[tappaId];
+        if(!pos){resolve();return}
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = ()=>{
+          // The positions are assumed to match the image's intrinsic display size.
+          ctx.drawImage(img, pos.x, pos.y, pos.width, pos.height);
+          resolve();
+        };
+        img.onerror = ()=>resolve();
+        img.src = quizzes[tappaId].stamp;
+      });
+    }
+
+    // Animated stamp: create temporary img element above the canvas, animate, then draw to canvas
+    function animateAndCommitStamp(tappaId){
+      return new Promise((resolve)=>{
+        const pos = stampPositions[tappaId];
+        if(!pos){resolve();return}
+        const wrapper = document.querySelector('.passport-wrap');
+        const imgEl = document.createElement('img');
+        imgEl.src = quizzes[tappaId].stamp;
+        imgEl.className = 'stamp-anim';
+        imgEl.style.left = (12 + pos.x) + 'px'; // 12 = passport-wrap padding
+        imgEl.style.top = (12 + pos.y) + 'px';
+        imgEl.style.width = pos.width + 'px';
+        imgEl.style.height = pos.height + 'px';
+        wrapper.appendChild(imgEl);
+
+        imgEl.addEventListener('animationend', async ()=>{
+          // draw permanently on canvas
+          await drawStampOnCanvas(tappaId);
+          imgEl.remove();
+          resolve();
+        });
+      });
+    }
+
+    // -----------------------------
+    // UI bindings
+    // -----------------------------
+    const welcomeCard = document.getElementById('welcome-card');
+    const quizCard = document.getElementById('quiz-card');
+    const afterCard = document.getElementById('after-card');
+    const endCard = document.getElementById('end-card');
+
+    const nicknameInput = document.getElementById('nickname');
+    const btnStart = document.getElementById('btn-start');
+    const btnScan = document.getElementById('btn-scan');
+    const btnPassport = document.getElementById('btn-passport');
+
+    const questionText = document.getElementById('question-text');
+    const answerInput = document.getElementById('answer-input');
+    const btnSubmit = document.getElementById('btn-submit');
+    const btnRetry = document.getElementById('btn-retry');
+    const btnProceed = document.getElementById('btn-proceed');
+
+    const btnScanNext = document.getElementById('btn-scan-next');
+    const btnViewPassport = document.getElementById('btn-view-passport');
+    const btnPhoto = document.getElementById('btn-photo');
+    const btnDownload = document.getElementById('btn-download');
+    const btnViewPassportTop = document.getElementById('btn-passport');
+
+    let currentTappa = null;
+
+    loadState();
+    if(state.nickname){
+      nicknameInput.value = state.nickname;
+      enterApp();
+    }
+
+    btnStart.addEventListener('click', ()=>{
+      const name = nicknameInput.value.trim();
+      if(!name){alert('Inserisci un nickname');return}
+      state.nickname = name;
+      saveState();
+      enterApp();
+    });
+
+    function enterApp(){
+      welcomeCard.style.display = 'none';
+      quizCard.style.display = 'none';
+      afterCard.style.display = 'none';
+      endCard.style.display = 'none';
+      document.getElementById('welcome-content').innerHTML = '<p>Hai iniziato come <strong>' + state.nickname + '</strong></p>';
+      redrawStamps();
+    }
+
+    function showQuizForTappa(tappaId){
+      currentTappa = tappaId;
+      const q = quizzes[tappaId];
+      if(!q){ alert('Tappa non trovata'); return }
+      questionText.textContent = q.question;
+      answerInput.value = '';
+      btnRetry.style.display = 'none';
+      btnProceed.style.display = 'none';
+      quizCard.style.display = 'block';
+      afterCard.style.display = 'none';
+      endCard.style.display = 'none';
+    }
+
+    btnSubmit.addEventListener('click', ()=>handleAnswer());
+    answerInput.addEventListener('keydown',(e)=>{if(e.key==='Enter') handleAnswer()});
+
+    function handleAnswer(){
+      if(!currentTappa) return;
+      const user = answerInput.value.trim().toLowerCase();
+      const correct = quizzes[currentTappa].answer.toLowerCase();
+      if(user === correct){
+        // success: add stamp
+        if(!state.stamps.includes(currentTappa)){
+          state.stamps.push(currentTappa);
+          saveState();
+        }
+        // animate and commit
+        animateAndCommitStamp(currentTappa).then(()=>{
+          // show after-card
+          afterCard.style.display = 'block';
+          quizCard.style.display = 'none';
+          document.getElementById('after-text').textContent = 'Risposta corretta! Timbo ottenuto.';
+
+          // if all stamps collected, show end
+          if(Object.keys(quizzes).every(t=>state.stamps.includes(t))){
+            afterCard.style.display = 'none';
+            endCard.style.display = 'block';
+          }
+        });
+        btnProceed.style.display = 'inline-block';
+      } else {
+        // wrong
+        btnRetry.style.display = 'inline-block';
+        alert('Risposta sbagliata. Premi Riprova.');
+      }
+    }
+
+    btnRetry.addEventListener('click', ()=>{
+      // simply reset input and stay on same question
+      answerInput.value = '';
+      btnRetry.style.display = 'none';
+    });
+
+    btnProceed.addEventListener('click', ()=>{
+      // after correct and user clicks "Prosegui", show after-card options
+      quizCard.style.display = 'none';
+      afterCard.style.display = 'block';
+      document.getElementById('after-text').textContent = 'Hai guadagnato il timbro!';
+    });
+
+    btnScanNext.addEventListener('click', ()=>startScanner());
+    btnViewPassport.addEventListener('click', ()=>{ afterCard.style.display='none'; redrawStamps(); });
+    btnViewPassportTop.addEventListener('click', ()=>{ redrawStamps(); window.scrollTo({top:0,behavior:'smooth'}); });
+
+    // Photo / download final image
+    btnPhoto.addEventListener('click', ()=>{
+      // simply trigger download for now; you could open camera overlay and put passport there
+      downloadPassportImage();
+    });
+    btnDownload.addEventListener('click', downloadPassportImage);
+
+    function downloadPassportImage(){
+      // create a combined image: base image + canvas
+      const rect = baseImg.getBoundingClientRect();
+      const combined = document.createElement('canvas');
+      combined.width = canvas.width;
+      combined.height = canvas.height;
+      const cctx = combined.getContext('2d');
+      const base = new Image();
+      base.crossOrigin = 'anonymous';
+      base.onload = ()=>{
+        cctx.drawImage(base,0,0,combined.width,combined.height);
+        cctx.drawImage(canvas,0,0);
+        const a = document.createElement('a');
+        a.href = combined.toDataURL('image/png');
+        a.download = (state.nickname||'visitante') + '_passaporto.png';
+        a.click();
+      };
+      base.src = baseImg.src;
+    }
+
+    // -----------------------------
+    // QR scanner using html5-qrcode
+    // -----------------------------
+    const scannerOverlay = document.getElementById('scanner-overlay');
+    const readerElem = document.getElementById('reader');
+    const scannerClose = document.getElementById('scanner-close');
+    let html5QrCode = null;
+
+    btnScan.addEventListener('click', ()=>{
+      // prefer Web NFC if available
+      if('NDEFReader' in window){
+        // show a small choice to user
+        if(confirm('Il tuo dispositivo supporta NFC. Vuoi leggere un tag NFC (OK) oppure scansionare un QR (Annulla)?')){
+          startNfcScan();
+          return;
+        }
+      }
+      startScanner();
+    });
+
+    function startScanner(){
+      scannerOverlay.style.display = 'flex';
+      html5QrCode = new Html5Qrcode("reader");
+      Html5Qrcode.getCameras().then(cameras=>{
+        const cameraId = cameras && cameras.length ? cameras[0].id : null;
+        html5QrCode.start(
+          cameraId ? {deviceId: {exact: cameraId}} : {facingMode: "environment"},
+          { fps: 10, qrbox: 250 },
+          qrCodeMessage => {
+            // expected the QR contains the tappa id, e.g. "t1" or a URL with ?tappa=t1
+            html5QrCode.stop().then(()=>{
+              scannerOverlay.style.display = 'none';
+              parseTappaFromQr(qrCodeMessage);
+            });
+          },
+          errorMsg => {
+            // ignore
+          }
+        ).catch(err=>{alert('Impossibile avviare la fotocamera: '+err); scannerOverlay.style.display='none'});
+      }).catch(err=>{alert('Nessuna fotocamera trovata: '+err); scannerOverlay.style.display='none'});
+    }
+    scannerClose.addEventListener('click', ()=>{
+      if(html5QrCode){html5QrCode.stop().catch(()=>{});}
+      scannerOverlay.style.display = 'none';
+    });
+
+    function parseTappaFromQr(msg){
+      // Try to extract a tappa id. QR can be just "t1" or a full URL with param tappa
+      try{
+        if(msg.startsWith('http')){
+          const u = new URL(msg);
+          const t = u.searchParams.get('tappa');
+          if(t){ showQuizForTappa(t); return }
+          // if path ends with t1
+          const parts = u.pathname.split('/').filter(Boolean);
+          const last = parts[parts.length-1];
+          if(quizzes[last]){ showQuizForTappa(last); return }
+        }
+      }catch(e){}
+      // fallback: if msg is exactly a tappa id
+      if(quizzes[msg]){ showQuizForTappa(msg); return }
+      alert('QR non riconosciuto come tappa: ' + msg);
+    }
+
+    // -----------------------------
+    // Web NFC (scan in-app)
+    // -----------------------------
+    async function startNfcScan(){
+      if(!('NDEFReader' in window)){ alert('Web NFC non supportato qui.'); return }
+      try{
+        const ndef = new NDEFReader();
+        await ndef.scan();
+        alert('Avvicina il telefono al tag NFC');
+        ndef.onreading = evt => {
+          let text = '';
+          for(const record of evt.message.records){
+            if(record.recordType === 'text'){
+              const dec = new TextDecoder(record.encoding || 'utf-8');
+              text += dec.decode(record.data);
+            } else if(record.recordType === 'url'){
+              const dec = new TextDecoder();
+              text += dec.decode(record.data);
+            }
+          }
+          parseTappaFromQr(text);
+        };
+      }catch(err){ alert('Errore NFC: '+err); }
+    }
+
+    // -----------------------------
+    // Utility: if user loads the app via URL like /app?tappa=t1 we auto-open
+    // -----------------------------
+    (function autoOpenFromUrl(){
+      const params = new URLSearchParams(window.location.search);
+      const t = params.get('tappa');
+      if(t){
+        // ensure nickname asked first
+        if(!state.nickname){
+          alert('Per prima cosa inserisci il tuo nickname nella schermata iniziale.');
+        }
+        showQuizForTappa(t);
+      }
+    })();
+  </script>
+
+  <!-- IMPORTANT:
+    - Sostituisci `passport_base.png` con la tua immagine di passaporto (dimensioni consigliate attorno a 800x600 px).
+    - Metti i timbri in /stamps/stamp1.png, stamp2.png ecc (PNG con trasparenza).
+    - Modifica `stampPositions` per adattare le coordinate e dimensioni alla tua immagine.
+    - Il QR può contenere semplicemente il tappaId (es. "t1") oppure un URL con ?tappa=t1.
+    - Per NFC: scrivi il tag con il testo "t1" o con l'URL (es. https://tuo-dominio/app?tappa=t1).
+    - Questo prototipo salva lo stato in localStorage (mostraState_v1). Se vuoi un backend (es. Firebase) per conservare i progressi lato server, lo aggiungiamo.
+  -->
+</body>
+</html>
